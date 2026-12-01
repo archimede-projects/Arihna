@@ -58,10 +58,6 @@ class AlarmRingingActivity : ComponentActivity() {
         activeActivity = this
     }
 
-    override fun onPause() {
-        if (activeActivity === this) activeActivity = null
-        super.onPause()
-    }
 
     override fun onDestroy() {
         if (activeActivity === this) activeActivity = null
@@ -71,6 +67,7 @@ class AlarmRingingActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         configureAlarmWindow()
+        activeActivity = this
         payload = AlarmRingingIntentContract.decode(intent)
         val current = payload ?: run {
             finish()
@@ -243,7 +240,7 @@ class AlarmRingingActivity : ComponentActivity() {
                         Text("Interrompi", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
                     }
                     Spacer(Modifier.height(12.dp))
-                    OutlinedButton(
+                    if (!payload.isPrayer) OutlinedButton(
                         onClick = onSnooze,
                         modifier = Modifier.fillMaxWidth().height(56.dp),
                         shape = RoundedCornerShape(20.dp),

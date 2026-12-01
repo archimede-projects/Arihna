@@ -2,6 +2,7 @@ package com.archimedeprojects.arihna.feature.home
 
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -62,15 +63,15 @@ class HomePrayerScheduleScreenAndroidTest {
     }
 
     @Test
-    fun planningShortcutVisibleAtTopWhenHomeReady() {
+    fun duplicatePlanningShortcutAbsentWhenHomeReady() {
         var calls = 0
         setScreen(uiState = readyState(), onOpenPlanning = { calls++ })
-        composeRule.onNodeWithTag("home-open-planning").assertIsDisplayed().performClick()
-        composeRule.runOnIdle { assertEquals(1, calls) }
+        composeRule.onNodeWithTag("home-open-planning").assertDoesNotExist()
+        composeRule.runOnIdle { assertEquals(0, calls) }
     }
 
     @Test
-    fun planningShortcutVisibleAtTopWithoutLocation() {
+    fun duplicatePlanningShortcutAbsentWithoutLocation() {
         var calls = 0
         setScreen(
             uiState = PrayerScheduleUiState.NoLocation(
@@ -79,20 +80,20 @@ class HomePrayerScheduleScreenAndroidTest {
             ),
             onOpenPlanning = { calls++ },
         )
-        composeRule.onNodeWithTag("home-open-planning").assertIsDisplayed().performClick()
-        composeRule.runOnIdle { assertEquals(1, calls) }
+        composeRule.onNodeWithTag("home-open-planning").assertDoesNotExist()
+        composeRule.runOnIdle { assertEquals(0, calls) }
     }
 
     @Test
-    fun planningShortcutVisibleAtTopWhileLoading() {
+    fun duplicatePlanningShortcutAbsentWhileLoading() {
         var calls = 0
         setScreen(uiState = PrayerScheduleUiState.Loading, onOpenPlanning = { calls++ })
-        composeRule.onNodeWithTag("home-open-planning").assertIsDisplayed().performClick()
-        composeRule.runOnIdle { assertEquals(1, calls) }
+        composeRule.onNodeWithTag("home-open-planning").assertDoesNotExist()
+        composeRule.runOnIdle { assertEquals(0, calls) }
     }
 
     @Test
-    fun planningShortcutVisibleAtTopWhenPrayerCalculationUnavailable() {
+    fun duplicatePlanningShortcutAbsentWhenPrayerCalculationUnavailable() {
         var calls = 0
         setScreen(
             uiState = PrayerScheduleUiState.CalculationUnavailable(
@@ -102,8 +103,8 @@ class HomePrayerScheduleScreenAndroidTest {
             ),
             onOpenPlanning = { calls++ },
         )
-        composeRule.onNodeWithTag("home-open-planning").assertIsDisplayed().performClick()
-        composeRule.runOnIdle { assertEquals(1, calls) }
+        composeRule.onNodeWithTag("home-open-planning").assertDoesNotExist()
+        composeRule.runOnIdle { assertEquals(0, calls) }
     }
 
     @Test
@@ -116,11 +117,10 @@ class HomePrayerScheduleScreenAndroidTest {
         composeRule.onNodeWithTag("home-next-prayer-name").assertIsDisplayed()
         composeRule.onNodeWithTag("home-next-prayer-time").assertIsDisplayed()
         composeRule.onNodeWithTag("home-next-prayer-countdown").assertIsDisplayed()
-        composeRule.onNodeWithTag("home-week-strip").assertIsDisplayed()
-        composeRule.onNodeWithTag("home-week-today").assertIsDisplayed()
+        composeRule.onNodeWithTag("home-week-strip").assertDoesNotExist()
+        composeRule.onNodeWithTag("home-week-today").assertDoesNotExist()
         composeRule.onNodeWithText("Tra 01:02:03").assertIsDisplayed()
-        composeRule.onNodeWithText("Fajr").assertIsDisplayed()
-        composeRule.onNodeWithText("05:10").assertIsDisplayed()
+        composeRule.onNodeWithTag("home-today-schedule").assertDoesNotExist()
 
         composeRule.onNode(hasScrollAction()).performScrollToNode(hasText("ISPIRAZIONE DEL GIORNO"))
         composeRule.onNodeWithTag("home-inspiration").assertIsDisplayed().performClick()
@@ -129,11 +129,7 @@ class HomePrayerScheduleScreenAndroidTest {
         composeRule.onNodeWithText("Condividi").assertIsDisplayed()
         composeRule.onNodeWithText("Chiudi").performClick()
         composeRule.onNodeWithText("Tocca per leggere e condividere").assertIsDisplayed()
-        composeRule.onNode(hasScrollAction()).performScrollToNode(hasText("Qibla"))
-        composeRule.onNodeWithTag("home-quick-actions").assertIsDisplayed()
-        composeRule.onNodeWithText("Qibla").assertIsDisplayed()
-        composeRule.onNodeWithText("Sveglie").assertIsDisplayed()
-        composeRule.onNodeWithText("Corano").assertIsDisplayed()
+        composeRule.onNodeWithTag("home-quick-actions").assertDoesNotExist()
 
         assertTextAbsent("Posizione manuale")
         assertTextAbsent("Posizione dispositivo")
@@ -171,26 +167,9 @@ class HomePrayerScheduleScreenAndroidTest {
     }
 
     @Test
-    fun quickActionsInvokeTheirDestinations() {
-        var qibla = 0
-        var alarms = 0
-        var quran = 0
-        setScreen(
-            uiState = readyState(),
-            onOpenQibla = { qibla += 1 },
-            onOpenAlarms = { alarms += 1 },
-            onOpenQuran = { quran += 1 },
-        )
-
-        composeRule.onNode(hasScrollAction()).performScrollToNode(hasText("Qibla"))
-        composeRule.onNodeWithText("Qibla").performClick()
-        composeRule.onNodeWithText("Sveglie").performClick()
-        composeRule.onNodeWithText("Corano").performClick()
-        composeRule.runOnIdle {
-            assertEquals(1, qibla)
-            assertEquals(1, alarms)
-            assertEquals(1, quran)
-        }
+    fun redundantQuickActionsAreAbsent() {
+        setScreen(uiState = readyState())
+        composeRule.onNodeWithTag("home-quick-actions").assertDoesNotExist()
     }
 
     @Test

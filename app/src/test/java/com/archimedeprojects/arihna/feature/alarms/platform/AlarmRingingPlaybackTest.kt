@@ -9,6 +9,15 @@ import org.junit.Test
 
 class AlarmRingingPlaybackTest {
     @Test
+    fun onlyBriefPrayerAlertsHaveTenSecondTimeout() {
+        AlarmSoundProfile.entries.forEach { assertEquals(null, alertTimeoutMillis(false, it, true)) }
+        assertEquals(10_000L, alertTimeoutMillis(true, AlarmSoundProfile.VIBRATION, false))
+        assertEquals(10_000L, alertTimeoutMillis(true, AlarmSoundProfile.SILENT, false))
+        assertEquals(null, alertTimeoutMillis(true, AlarmSoundProfile.ADHAN, true))
+        assertEquals(10_000L, alertTimeoutMillis(true, AlarmSoundProfile.ADHAN, false))
+    }
+
+    @Test
     fun playbackGainClampsZeroToHundredPercent() {
         assertEquals(0f, playbackGain(-10), 0f)
         assertEquals(0.4f, playbackGain(40), 0.0001f)

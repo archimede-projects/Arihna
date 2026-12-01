@@ -64,6 +64,7 @@ fun PlanningRoute(
     repository: PlanningRepository,
     scheduler: PlanningScheduler,
     onBack: () -> Unit,
+    onOpenPersonalAlarms: (() -> Unit)? = null,
 ) {
     val items by repository.entries.collectAsState(initial = emptyList())
     val scope = rememberCoroutineScope()
@@ -82,8 +83,13 @@ fun PlanningRoute(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(appText("Planning", "التخطيط"), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+            Text(appText("Agenda", "المفكرة"), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
             TextButton(onClick = onBack) { Text(appText("Indietro", "رجوع")) }
+        }
+        onOpenPersonalAlarms?.let { open ->
+            OutlinedButton(onClick = open, modifier = Modifier.fillMaxWidth().testTag("agenda-personal-alarms")) {
+                Text(appText("Sveglie personali", "المنبهات الشخصية"))
+            }
         }
         Text(appText("Cose da fare, promemoria e sveglie con data", "المهام والتذكيرات والمنبهات بتاريخ محدد"))
         if (!scheduler.notificationsGranted() || !scheduler.exactAlarmsGranted()) {
