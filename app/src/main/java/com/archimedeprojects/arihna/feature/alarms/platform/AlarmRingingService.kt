@@ -53,7 +53,7 @@ internal fun createAlarmRingingPayload(
         is AlarmDefinition.Custom -> definition.label
     },
     soundProfile = rule.soundProfile,
-    isPrayer = rule.definition is AlarmDefinition.PrayerLinked,
+    isPrayer = rule.definition is AlarmDefinition.PrayerLinked || rule.alarmId == "diagnostic-adhan",
     occurrenceToken = occurrence.occurrenceToken,
     ringtoneUri = rule.ringtoneUri,
     ringtoneTitle = rule.ringtoneTitle,
@@ -111,8 +111,9 @@ internal object AlarmRingingIntentContract {
 }
 
 internal object AlarmRingingNotificationFactory {
-    const val CHANNEL_PRAYER = "arihna_prayer_alarm_v3"
-    const val CHANNEL_CUSTOM = "arihna_custom_alarm_v3"
+    const val CHANNEL_PRAYER = "arihna_prayer_alarm_v4"
+    const val CHANNEL_PRAYER_HISTORY = "arihna_prayer_history_v1"
+    const val CHANNEL_CUSTOM = "arihna_custom_alarm_v4"
 
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -124,7 +125,7 @@ internal object AlarmRingingNotificationFactory {
         ).apply {
             description = "Sveglie collegate agli orari di preghiera"
             setSound(null, null)
-            enableVibration(true)
+            enableVibration(false)
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
         val custom = NotificationChannel(
@@ -134,11 +135,31 @@ internal object AlarmRingingNotificationFactory {
         ).apply {
             description = "Sveglie personali create in Arihna"
             setSound(null, null)
-            enableVibration(true)
+            enableVibration(false)
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
         manager.createNotificationChannel(prayer)
         manager.createNotificationChannel(custom)
+        manager.createNotificationChannel(NotificationChannel(CHANNEL_PRAYER_HISTORY, "Avvisi di preghiera", NotificationManager.IMPORTANCE_LOW).apply {
+            setSound(null, null)
+            enableVibration(false)
+        })
+    }
+
+    fun postCompletedPrayer(context: Context, payload: AlarmRingingPayload) {
+        if (!AndroidAlarmNotificationPermissionReader(context).isGranted()) return
+        ensureChannels(context)
+        val notification = NotificationCompat.Builder(context, CHANNEL_PRAYER_HISTORY)
+            .setSmallIcon(R.drawable.ic_notification_arihna)
+            .setContentTitle(payload.title)
+            .setContentText("È il momento della preghiera")
+            .setSilent(true)
+            .setOngoing(false)
+            .setAutoCancel(false)
+            .setShowWhen(true)
+            .build()
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        runCatching { manager.notify("prayer-history-${payload.occurrenceToken}", notificationId(payload.alarmId), notification) }
     }
 
     fun build(
@@ -329,6 +350,7 @@ class AlarmRingingService : Service() {
         AlarmStreamVolumeSession(AndroidAlarmStreamVolumeBackend(this))
     }
     private val ringingOverlay by lazy { AlarmRingingOverlay(this) }
+    private var activePayload: AlarmRingingPayload? = null
     private val safetyStop = Runnable { stopRinging() }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -344,7 +366,7 @@ class AlarmRingingService : Service() {
 
         if (intent?.action == ACTION_SNOOZE) {
             val payload = AlarmRingingIntentContract.decode(intent)
-            if (payload != null && AlarmSnoozeScheduler(this).schedule(payload)) {
+            if (payload != null && payload == activePayload && !payload.isPrayer && AlarmSnoozeScheduler(this).schedule(payload)) {
                 stopRinging()
             }
             return START_NOT_STICKY
@@ -354,7 +376,16 @@ class AlarmRingingService : Service() {
             stopSelf(startId)
             return START_NOT_STICKY
         }
+        mainHandler.removeCallbacks(safetyStop)
+        val previous = activePayload
+        if (previous != null) {
+            ringingOverlay.hide()
+            activeNotificationId?.let { (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(it) }
+            if (previous.alarmId != payload.alarmId) AlarmRingingActivity.finishIfRinging(previous.alarmId)
+            if (previous.isPrayer) AlarmRingingNotificationFactory.postCompletedPrayer(this, previous)
+        }
         stopAudioOnly()
+        activePayload = payload
         activeAlarmId = payload.alarmId
         activeNotificationId = AlarmRingingNotificationFactory.notificationId(payload.alarmId)
         val notification = AlarmRingingNotificationFactory.build(this, payload)
@@ -379,7 +410,7 @@ class AlarmRingingService : Service() {
             payload.ringtoneUri,
             payload.playbackVolumePercent,
             streamVolumeApplied,
-            payload.alarmId,
+            payload,
         )
         if (payload.soundProfile != AlarmSoundProfile.SILENT &&
             payload.soundProfile != AlarmSoundProfile.VIBRATION && mediaPlayer == null) {
@@ -389,17 +420,15 @@ class AlarmRingingService : Service() {
             payload = payload,
             onStop = { stopRinging() },
             onSnooze = {
-                if (AlarmSnoozeScheduler(this).schedule(payload)) {
+                if (!payload.isPrayer && activePayload == payload && AlarmSnoozeScheduler(this).schedule(payload)) {
                     stopRinging()
                 }
             },
         )
         mainHandler.removeCallbacks(safetyStop)
-        mainHandler.postDelayed(
-            safetyStop,
-            if (payload.isPrayer && payload.soundProfile == AlarmSoundProfile.VIBRATION) 40_000L
-            else MAX_RINGING_MILLIS,
-        )
+        alertTimeoutMillis(payload.isPrayer, payload.soundProfile, mediaPlayer != null)?.let { timeout ->
+            mainHandler.postDelayed(safetyStop, timeout)
+        }
         return START_NOT_STICKY
     }
 
@@ -408,7 +437,7 @@ class AlarmRingingService : Service() {
         selectedRingtoneUri: String?,
         playbackVolumePercent: Int,
         streamVolumeApplied: Boolean,
-        ringingAlarmId: String,
+        payload: AlarmRingingPayload,
     ) {
         if (profile == AlarmSoundProfile.SILENT || profile == AlarmSoundProfile.VIBRATION) return
         val attributes = AudioAttributes.Builder()
@@ -429,7 +458,7 @@ class AlarmRingingService : Service() {
                         descriptor.length,
                     )
                 }
-                player.isLooping = false
+                player.isLooping = !payload.isPrayer
                 player.setVolume(gain, gain)
                 player.prepare()
                 var remainingPlays = adhanRepeatCount(variant)
@@ -444,9 +473,9 @@ class AlarmRingingService : Service() {
                             if (wasActive) mediaPlayer = null
                             completed.release()
                             alarmStreamVolumeSession.restore()
-                            if (wasActive && shouldAutoEndRingingOnNaturalCompletion(profile)) {
+                            if (wasActive && shouldAutoEndRingingOnNaturalCompletion(profile) && payload.isPrayer) {
                                 mainHandler.post {
-                                    if (activeAlarmId == ringingAlarmId && mediaPlayer == null) {
+                                    if (activePayload == payload && mediaPlayer == null) {
                                         stopRinging()
                                     }
                                 }
@@ -457,9 +486,9 @@ class AlarmRingingService : Service() {
                         if (wasActive) mediaPlayer = null
                         completed.release()
                         alarmStreamVolumeSession.restore()
-                        if (wasActive && shouldAutoEndRingingOnNaturalCompletion(profile)) {
+                        if (wasActive && shouldAutoEndRingingOnNaturalCompletion(profile) && payload.isPrayer) {
                             mainHandler.post {
-                                if (activeAlarmId == ringingAlarmId && mediaPlayer == null) {
+                                if (activePayload == payload && mediaPlayer == null) {
                                     stopRinging()
                                 }
                             }
@@ -539,6 +568,8 @@ class AlarmRingingService : Service() {
 
     private fun stopRinging() {
         val finishedAlarmId = activeAlarmId
+        val finishedPayload = activePayload
+        activePayload = null
         mainHandler.removeCallbacks(safetyStop)
         ringingOverlay.hide()
         stopAudioOnly()
@@ -554,6 +585,7 @@ class AlarmRingingService : Service() {
             @Suppress("DEPRECATION")
             stopForeground(true)
         }
+        if (finishedPayload?.isPrayer == true) AlarmRingingNotificationFactory.postCompletedPrayer(this, finishedPayload)
         stopSelf()
     }
 
@@ -573,7 +605,6 @@ class AlarmRingingService : Service() {
         private const val ACTION_RING = "com.archimedeprojects.arihna.action.RING_ALARM"
         private const val ACTION_STOP = "com.archimedeprojects.arihna.action.STOP_ALARM"
         private const val ACTION_SNOOZE = "com.archimedeprojects.arihna.action.SNOOZE_ALARM"
-        private const val MAX_RINGING_MILLIS = 10 * 60 * 1000L
 
         fun ringIntent(context: Context, rule: AlarmRule, occurrence: AlarmOccurrence): Intent =
             ringPayloadIntent(context, createAlarmRingingPayload(rule, occurrence))
@@ -610,6 +641,9 @@ class AlarmRingingService : Service() {
             )
     }
 }
+
+internal fun alertTimeoutMillis(isPrayer: Boolean, profile: AlarmSoundProfile, audioStarted: Boolean): Long? =
+    if (!isPrayer || (profile == AlarmSoundProfile.ADHAN && audioStarted)) null else 10_000L
 
 internal fun shouldAutoEndRingingOnNaturalCompletion(profile: AlarmSoundProfile): Boolean =
     profile == AlarmSoundProfile.ADHAN

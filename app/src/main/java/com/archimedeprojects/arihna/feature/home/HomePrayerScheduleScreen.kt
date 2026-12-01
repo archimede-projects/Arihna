@@ -177,7 +177,6 @@ private fun PlanningHomeShortcut(onOpenPlanning: () -> Unit) {
 @Composable
 private fun LoadingContent(onOpenPlanning: () -> Unit) {
     BrandHeader()
-    PlanningHomeShortcut(onOpenPlanning)
     StateCard {
         CircularProgressIndicator(color = HomeAccent)
         Text("Calcolo degli orari in corso…", color = HomeText)
@@ -191,7 +190,6 @@ private fun NoLocationContent(
     onOpenPlanning: () -> Unit,
 ) {
     BrandHeader()
-    PlanningHomeShortcut(onOpenPlanning)
     StateCard {
         Text(state.message, style = MaterialTheme.typography.bodyLarge, color = HomeText)
         Button(
@@ -212,7 +210,6 @@ private fun CalculationUnavailableContent(
     onOpenPlanning: () -> Unit,
 ) {
     BrandHeader()
-    PlanningHomeShortcut(onOpenPlanning)
     StateCard {
         Text("Orari non disponibili", fontWeight = FontWeight.Bold, color = HomeText)
         Text(state.message, color = HomeMuted)
@@ -264,17 +261,8 @@ private fun ReadyContent(
     val zoneId = state.today.zoneId
 
     HomeHeader(state, onRefreshLocation)
-    PlanningHomeShortcut(onOpenPlanning)
     NextPrayerHero(state, zoneId)
-    TodayPrayerStrip(state, zoneId)
-    WeekStrip(state.localDate)
     DailyInspirationCard(state.localDate)
-    QuickActions(
-        onOpenQibla = onOpenQibla,
-        onOpenAlarms = onOpenAlarms,
-        onOpenQuran = onOpenQuran,
-    )
-    DailyActionCard(state.localDate)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

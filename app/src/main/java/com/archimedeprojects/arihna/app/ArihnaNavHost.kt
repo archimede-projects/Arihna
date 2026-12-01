@@ -3,7 +3,7 @@ package com.archimedeprojects.arihna.app
 import android.app.Activity
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Alarm
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.MenuBook
@@ -66,7 +66,7 @@ private enum class Destination(
     Prayers("prayers", "Orari", Icons.Rounded.Mosque),
     Qibla("qibla", "Qibla", Icons.Rounded.Explore),
     Quran("quran", "Corano", Icons.Rounded.MenuBook),
-    Alarms("alarms", "Sveglie", Icons.Rounded.Alarm),
+    Alarms("planning", "Agenda", Icons.Rounded.Schedule),
     Settings("settings", "Impostazioni", Icons.Rounded.Settings),
 }
 
@@ -77,7 +77,7 @@ private fun Destination.localizedLabel(): String = when (this) {
     Destination.Prayers -> appText("Orari", "مواقيت الصلاة")
     Destination.Qibla -> appText("Qibla", "القبلة")
     Destination.Quran -> appText("Corano", "القرآن")
-    Destination.Alarms -> appText("Sveglie", "المنبهات")
+    Destination.Alarms -> appText("Agenda", "المفكرة")
     Destination.Settings -> appText("Impostazioni", "الإعدادات")
 }
 
@@ -112,7 +112,7 @@ fun ArihnaNavHost(
                     } == true || (
                         destination == Destination.Prayers &&
                             currentDestination?.route == "prayer-settings"
-                    )
+                    ) || (destination == Destination.Alarms && currentDestination?.route == "alarms")
                     NavigationBarItem(
                         selected = selected,
                         onClick = {
@@ -218,15 +218,16 @@ fun ArihnaNavHost(
                     onImmersiveChanged = { quranImmersive = it },
                 )
             }
-            composable("planning") {
+            composable(Destination.Alarms.route) {
                 PlanningRoute(
                     contentPadding = innerPadding,
                     repository = planningRepository,
                     scheduler = planningScheduler,
-                    onBack = { navController.popBackStack() },
+                    onBack = { navController.navigateTopLevel(Destination.Home.route, Destination.Home.route) },
+                    onOpenPersonalAlarms = { navController.navigate("alarms") },
                 )
             }
-            composable(Destination.Alarms.route) {
+            composable("alarms") {
                 AlarmsRoute(contentPadding = innerPadding, viewModel = alarmsViewModel)
             }
             composable(Destination.Settings.route) {
