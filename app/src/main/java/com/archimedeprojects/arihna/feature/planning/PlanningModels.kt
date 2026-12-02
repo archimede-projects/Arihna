@@ -7,6 +7,9 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import com.archimedeprojects.arihna.feature.alarms.domain.AlarmSoundProfile
 import java.nio.charset.StandardCharsets
 import java.time.Instant
+import java.time.Clock
+import java.time.temporal.ChronoUnit
+import androidx.datastore.preferences.core.intPreferencesKey
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -33,6 +36,7 @@ data class PlanningItem(
     val ringtoneUri: String? = null,
     val ringtoneTitle: String? = null,
     val volume: Int = 100,
+    val completedAt: Instant? = null,
 ) {
     val pending: Boolean get() = !complete && !delivered
 }
@@ -56,7 +60,7 @@ object PlanningTime {
 
 /** Versioned, strict, independent codec; legacy alarm V1/V2/V3 is never touched. */
 object PlanningCodec {
-    private const val VERSION = "1"
+    private const val VERSION = "2"
     private fun enc(value: String): String =
         Base64.getUrlEncoder().withoutPadding().encodeToString(value.toByteArray(StandardCharsets.UTF_8))
     private fun dec(value: String): String =
@@ -68,6 +72,7 @@ object PlanningCodec {
             enc(item.note), item.date?.toString().orEmpty(), item.time?.toString().orEmpty(),
             item.complete.toString(), item.delivered.toString(), item.sound.name,
             enc(item.ringtoneUri.orEmpty()), enc(item.ringtoneTitle.orEmpty()), item.volume.toString(),
+            item.completedAt?.toString().orEmpty(),
         ).joinToString("|")
     }
 
@@ -75,7 +80,7 @@ object PlanningCodec {
         .mapNotNull { line ->
             runCatching {
                 val a = line.split("|")
-                require(a.size == 14 && a[0] == VERSION)
+                require((a.size == 14 && a[0] == "1") || (a.size == 15 && a[0] == VERSION))
                 val id = dec(a[1])
                 val title = dec(a[4])
                 val revision = a[2].toLong()
@@ -93,13 +98,60 @@ object PlanningCodec {
                     ringtoneUri = dec(a[11]).ifBlank { null },
                     ringtoneTitle = dec(a[12]).ifBlank { null },
                     volume = volume,
+                    completedAt = a.getOrNull(14)?.takeIf(String::isNotBlank)?.let(Instant::parse),
                 )
             }.getOrNull()
         }.toList()
 }
 
-class PlanningRepository(private val store: DataStore<Preferences>) {
-    companion object { private val KEY = stringPreferencesKey("arihna_planning_items_v1") }
+object TaskRetention {
+    val choices = listOf(1, 7, 30)
+    const val DEFAULT_DAYS = 1
+    fun expired(item: PlanningItem, days: Int, now: Instant): Boolean =
+        item.type == PlanningType.TASK && item.complete &&
+            item.completedAt?.let { !now.isBefore(it.plus(days.toLong(), ChronoUnit.DAYS)) } == true
+
+    fun cleanup(items: List<PlanningItem>, days: Int, now: Instant): List<PlanningItem> =
+        items.map { item ->
+            if (item.type == PlanningType.TASK && item.complete && item.completedAt == null)
+                item.copy(completedAt = now) else item
+        }.filterNot { expired(it, days, now) }
+}
+
+class PlanningRepository(private val store: DataStore<Preferences>, private val clock: Clock = Clock.systemUTC()) {
+    companion object {
+        private val KEY = stringPreferencesKey("arihna_planning_items_v1")
+        private val RETENTION = intPreferencesKey("arihna_completed_task_retention_days")
+    }
+    private fun retention(prefs: Preferences): Int =
+        prefs[RETENTION]?.takeIf { it in TaskRetention.choices } ?: TaskRetention.DEFAULT_DAYS
+    val retentionDays: Flow<Int> = store.data.map { retention(it) }
+
+    suspend fun cleanupCompleted() {
+        store.edit { prefs ->
+            val old = PlanningCodec.decode(prefs[KEY].orEmpty())
+            val next = TaskRetention.cleanup(old, retention(prefs), clock.instant())
+            if (next != old) prefs[KEY] = PlanningCodec.encode(next)
+        }
+    }
+
+    suspend fun setRetentionDays(days: Int) {
+        require(days in TaskRetention.choices)
+        store.edit { prefs ->
+            prefs[RETENTION] = days
+            prefs[KEY] = PlanningCodec.encode(TaskRetention.cleanup(
+                PlanningCodec.decode(prefs[KEY].orEmpty()), days, clock.instant(),
+            ))
+        }
+    }
+
+    suspend fun deleteCompletedTasks(id: String? = null) {
+        store.edit { prefs ->
+            prefs[KEY] = PlanningCodec.encode(PlanningCodec.decode(prefs[KEY].orEmpty()).filterNot {
+                it.type == PlanningType.TASK && it.complete && (id == null || id == it.id)
+            })
+        }
+    }
     val entries: Flow<List<PlanningItem>> = store.data.map { PlanningCodec.decode(it[KEY].orEmpty()) }
     suspend fun all(): List<PlanningItem> = entries.first()
     suspend fun find(id: String): PlanningItem? = all().firstOrNull { it.id == id }
@@ -122,6 +174,8 @@ class PlanningRepository(private val store: DataStore<Preferences>) {
                 type = type, title = title.trim(), note = note.trim(),
                 date = date, time = time, sound = sound, ringtoneUri = ringtoneUri,
                 ringtoneTitle = ringtoneTitle, volume = volume,
+                complete = type == PlanningType.TASK && existing?.complete == true,
+                completedAt = existing?.completedAt?.takeIf { type == PlanningType.TASK && existing?.complete == true },
             )
             prefs[KEY] = PlanningCodec.encode(old.filterNot { it.id == itemId } + updated)
             result = updated
@@ -135,7 +189,9 @@ class PlanningRepository(private val store: DataStore<Preferences>) {
 
     suspend fun setCompleted(id: String, completed: Boolean): Boolean = change(id) {
         if (it.type != PlanningType.TASK && !completed) null
-        else it.copy(complete = completed, revision = it.revision + 1)
+        else if (it.complete == completed) it
+        else it.copy(complete = completed, revision = it.revision + 1,
+            completedAt = if (completed && it.type == PlanningType.TASK) clock.instant() else null)
     }
 
     suspend fun delete(id: String) {

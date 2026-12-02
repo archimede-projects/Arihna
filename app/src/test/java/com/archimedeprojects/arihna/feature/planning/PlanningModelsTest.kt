@@ -11,6 +11,24 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlanningModelsTest {
+    @Test fun retentionBoundaryAndTypeIsolation() {
+        val at = Instant.parse("2026-12-01T10:00:00Z")
+        val task = PlanningItem("planning-t", 1, PlanningType.TASK, "Task", complete = true, completedAt = at)
+        for (days in TaskRetention.choices) {
+            val deadline = at.plusSeconds(days * 86400L)
+            assertFalse(TaskRetention.expired(task, days, deadline.minusMillis(1)))
+            assertTrue(TaskRetention.expired(task, days, deadline))
+            assertFalse(TaskRetention.expired(task.copy(complete = false), days, deadline))
+            assertFalse(TaskRetention.expired(task.copy(type = PlanningType.ALARM), days, deadline))
+            assertFalse(TaskRetention.expired(task.copy(type = PlanningType.REMINDER), days, deadline))
+        }
+        val legacy = task.copy(completedAt = null)
+        assertEquals(at, TaskRetention.cleanup(listOf(legacy), 1, at).single().completedAt)
+        assertEquals(listOf(task), PlanningCodec.decode(PlanningCodec.encode(listOf(task))))
+        val v1 = PlanningCodec.encode(listOf(legacy)).substringBeforeLast('|').replaceFirst("2|", "1|")
+        assertEquals(listOf(legacy), PlanningCodec.decode(v1))
+    }
+
     @Test fun december23IsScheduledMonthsAheadNotTheNextWednesday() {
         val date = LocalDate.of(2026, 12, 23)
         val time = LocalTime.of(8, 15)

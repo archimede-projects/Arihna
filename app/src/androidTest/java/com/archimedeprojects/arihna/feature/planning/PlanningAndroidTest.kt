@@ -25,6 +25,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -99,6 +100,11 @@ class PlanningAndroidTest {
             }
         }
         composeRule.onNodeWithTag("planning-root").assertIsDisplayed()
+        composeRule.onNodeWithTag("agenda-tab-reminder").performClick()
+        composeRule.onNodeWithTag("planning-new-reminder").assertIsDisplayed()
+        composeRule.onNodeWithTag("agenda-tab-alarm").performClick()
+        composeRule.onNodeWithTag("planning-new-alarm").assertIsDisplayed()
+        composeRule.onNodeWithTag("agenda-tab-task").performClick()
         composeRule.onNodeWithTag("planning-new-task").performClick()
         composeRule.onNodeWithTag("planning-editor").assertIsDisplayed()
         composeRule.onNodeWithTag("planning-editor-title").performTextInput("Comprare un regalo")
@@ -107,6 +113,25 @@ class PlanningAndroidTest {
             runBlocking { repository.all().any { it.title == "Comprare un regalo" } }
         }
         composeRule.onNodeWithText("Comprare un regalo").assertIsDisplayed()
+    }
+
+    @Test fun retentionSettingAndManualDeletionPreserveOtherTypes() = runBlocking {
+        val task = repository.save(PlanningType.TASK, "Done", "", null, null, AlarmSoundProfile.SILENT, null, null, 100)
+        val pending = repository.save(PlanningType.TASK, "Pending", "", null, null, AlarmSoundProfile.SILENT, null, null, 100)
+        val reminder = repository.save(PlanningType.REMINDER, "Reminder", "", LocalDate.of(2026, 12, 23), LocalTime.NOON, AlarmSoundProfile.SILENT, null, null, 100)
+        repository.setCompleted(task.id, true)
+        val timestamp = requireNotNull(repository.find(task.id)?.completedAt)
+        repository.setCompleted(task.id, true)
+        assertEquals(timestamp, repository.find(task.id)?.completedAt)
+        repository.setCompleted(task.id, false)
+        assertEquals(null, repository.find(task.id)?.completedAt)
+        repository.setCompleted(task.id, true)
+        repository.setRetentionDays(7)
+        assertEquals(7, repository.retentionDays.first())
+        repository.deleteCompletedTasks()
+        assertEquals(null, repository.find(task.id))
+        assertEquals(pending, repository.find(pending.id))
+        assertEquals(reminder, repository.find(reminder.id))
     }
 
     @Test fun datedAlarmPersistsSpecificDateSoundAndIndependentVolume() = runBlocking {

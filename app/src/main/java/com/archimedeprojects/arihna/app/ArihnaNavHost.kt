@@ -1,6 +1,7 @@
 package com.archimedeprojects.arihna.app
 
 import android.app.Activity
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Schedule
@@ -224,7 +225,7 @@ fun ArihnaNavHost(
                     repository = planningRepository,
                     scheduler = planningScheduler,
                     onBack = { navController.navigateTopLevel(Destination.Home.route, Destination.Home.route) },
-                    onOpenPersonalAlarms = { navController.navigate("alarms") },
+                    personalAlarms = { AlarmsRoute(contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp), viewModel = alarmsViewModel, embedded = true) },
                 )
             }
             composable("alarms") {

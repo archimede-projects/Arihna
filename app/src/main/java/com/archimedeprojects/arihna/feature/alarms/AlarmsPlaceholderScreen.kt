@@ -73,6 +73,7 @@ import java.util.Locale
 fun AlarmsRoute(
     contentPadding: PaddingValues,
     viewModel: AlarmsViewModel,
+    embedded: Boolean = false,
 ) {
     val state by viewModel.uiState.collectAsState()
     var creating by remember { mutableStateOf(false) }
@@ -84,6 +85,7 @@ fun AlarmsRoute(
         onNew = { creating = true },
         onEdit = { editingRule = it },
         onToggle = viewModel::toggle,
+        embedded = embedded,
     )
 
     if (creating || editingRule != null) {
@@ -123,9 +125,24 @@ fun AlarmsScreen(
     onNew: () -> Unit,
     onEdit: (AlarmRule) -> Unit,
     onToggle: (AlarmRule) -> Unit,
+    embedded: Boolean = false,
 ) {
     val customRules = state.rules.filter { it.definition is AlarmDefinition.Custom }
     val listBackground = ArihnaCream
+
+    if (embedded) {
+        Column(modifier = Modifier.fillMaxWidth().testTag("alarms-screen"),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            CompactAlarmHeader(onNew = onNew, heading = appText("Sveglie personali", "المنبهات الشخصية"))
+            if (customRules.isEmpty()) Text("Nessuna sveglia personale")
+            customRules.forEach { rule ->
+                CompactAlarmRow(rule, RoundedCornerShape(20.dp), listBackground,
+                    onEdit = { onEdit(rule) }, onToggle = { onToggle(rule) })
+            }
+            state.message?.takeUnless { it == "Suono aggiornato" }?.let { Text(it) }
+        }
+        return
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -223,7 +240,7 @@ fun AlarmsScreen(
 }
 
 @Composable
-private fun CompactAlarmHeader(onNew: () -> Unit) {
+private fun CompactAlarmHeader(onNew: () -> Unit, heading: String = appText("Sveglie", "المنبهات")) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -232,7 +249,7 @@ private fun CompactAlarmHeader(onNew: () -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Text(
-            appText("Sveglie", "المنبهات"),
+            heading,
             modifier = Modifier.weight(1f),
             fontSize = 34.sp,
             lineHeight = 38.sp,
@@ -273,6 +290,7 @@ private fun CompactAlarmRow(
     val detailText = buildList {
         definition.label.trim().takeIf { it.isNotEmpty() }?.let(::add)
         add(recurrenceLabel(definition.weekdays))
+        add(if (rule.soundProfile == AlarmSoundProfile.VIBRATION) "Vibrazione" else if (rule.soundProfile == AlarmSoundProfile.SILENT) "Silenziosa" else rule.ringtoneTitle ?: "Suoneria")
     }.joinToString("  •  ")
 
     Surface(

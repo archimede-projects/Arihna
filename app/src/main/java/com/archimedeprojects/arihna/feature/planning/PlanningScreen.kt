@@ -29,6 +29,13 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.RadioButton
+import androidx.compose.ui.text.style.TextDecoration
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,17 +72,29 @@ fun PlanningRoute(
     scheduler: PlanningScheduler,
     onBack: () -> Unit,
     onOpenPersonalAlarms: (() -> Unit)? = null,
+    personalAlarms: (@Composable () -> Unit)? = null,
 ) {
     val items by repository.entries.collectAsState(initial = emptyList())
     val scope = rememberCoroutineScope()
     var editorType by remember { mutableStateOf<PlanningType?>(null) }
     var editing by remember { mutableStateOf<PlanningItem?>(null) }
     var feedback by remember { mutableStateOf<String?>(null) }
+    var selected by rememberSaveable { mutableStateOf(PlanningType.TASK.name) }
+    val tab = PlanningType.valueOf(selected)
+    val retention by repository.retentionDays.collectAsState(initial = TaskRetention.DEFAULT_DAYS)
+    var showCompleted by rememberSaveable { mutableStateOf(false) }
+    var settings by remember { mutableStateOf(false) }
+    var proposedDays by remember { mutableStateOf<Int?>(null) }
+    var deleteItem by remember { mutableStateOf<PlanningItem?>(null) }
+    var clearCompleted by remember { mutableStateOf(false) }
+    LaunchedEffect(repository) {
+        while (true) { repository.cleanupCompleted(); delay(30_000L) }
+    }
     val today = LocalDate.now()
-    val upcoming = items.filter { it.pending }.sortedWith(
+    val upcoming = items.filter { it.pending && it.type == tab }.sortedWith(
         compareBy<PlanningItem> { it.date ?: LocalDate.MAX }.thenBy { it.time ?: LocalTime.MAX },
     )
-    val completed = items.filterNot { it.pending }.sortedByDescending { it.date }
+    val completed = items.filter { !it.pending && it.type == tab }.sortedByDescending { it.completedAt }
 
     Column(
         modifier = Modifier.fillMaxSize().padding(contentPadding).verticalScroll(rememberScrollState())
@@ -86,58 +105,113 @@ fun PlanningRoute(
             Text(appText("Agenda", "المفكرة"), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
             TextButton(onClick = onBack) { Text(appText("Indietro", "رجوع")) }
         }
-        onOpenPersonalAlarms?.let { open ->
-            OutlinedButton(onClick = open, modifier = Modifier.fillMaxWidth().testTag("agenda-personal-alarms")) {
-                Text(appText("Sveglie personali", "المنبهات الشخصية"))
+        TabRow(selectedTabIndex = tab.ordinal) {
+            PlanningType.entries.forEach { type ->
+                Tab(selected = tab == type, onClick = { selected = type.name; showCompleted = false; feedback = null },
+                    modifier = Modifier.testTag("agenda-tab-${type.name.lowercase()}"),
+                    text = { Text(when (type) {
+                        PlanningType.TASK -> appText("Da fare", "المهام")
+                        PlanningType.REMINDER -> appText("Promemoria", "التذكيرات")
+                        PlanningType.ALARM -> appText("Sveglie", "المنبهات")
+                    }, maxLines = 1) })
             }
         }
-        Text(appText("Cose da fare, promemoria e sveglie con data", "المهام والتذكيرات والمنبهات بتاريخ محدد"))
-        if (!scheduler.notificationsGranted() || !scheduler.exactAlarmsGranted()) {
-            Text(
-                "Attenzione: abilita notifiche e sveglie esatte nelle impostazioni Android per ricevere gli avvisi programmati.",
-                modifier = Modifier.testTag("planning-permission-warning"),
-                color = MaterialTheme.colorScheme.error,
-            )
+        if (tab == PlanningType.TASK) {
+            TextButton(onClick = { settings = true }, modifier = Modifier.testTag("agenda-retention-settings")) {
+                Text("Gestione attività completate")
+            }
+        } else if (!scheduler.notificationsGranted() || !scheduler.exactAlarmsGranted()) {
+            Text("Attenzione: abilita notifiche e sveglie esatte nelle impostazioni Android.",
+                modifier = Modifier.testTag("planning-permission-warning"), color = MaterialTheme.colorScheme.error)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-            Button(
-                onClick = { editing = null; editorType = PlanningType.TASK },
-                modifier = Modifier.weight(1f).testTag("planning-new-task"),
-                contentPadding = PaddingValues(4.dp),
-            ) { Text("Da fare", maxLines = 1) }
-            Button(
-                onClick = { editing = null; editorType = PlanningType.REMINDER },
-                modifier = Modifier.weight(1f).testTag("planning-new-reminder"),
-                contentPadding = PaddingValues(4.dp),
-            ) { Text("Promemoria", maxLines = 1) }
-            Button(
-                onClick = { editing = null; editorType = PlanningType.ALARM },
-                modifier = Modifier.weight(1f).testTag("planning-new-alarm"),
-                contentPadding = PaddingValues(4.dp),
-            ) { Text("Sveglia", maxLines = 1) }
+        if (tab == PlanningType.ALARM) {
+            if (personalAlarms != null) personalAlarms()
+            else onOpenPersonalAlarms?.let { open -> OutlinedButton(onClick = open) { Text("Sveglie personali") } }
+            HorizontalDivider()
+            Text("Sveglie programmate", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        }
+        Button(onClick = { editing = null; editorType = tab },
+            modifier = Modifier.fillMaxWidth().testTag("planning-new-${tab.name.lowercase()}")) {
+            Text(when (tab) {
+                PlanningType.TASK -> "+ Nuova attività"
+                PlanningType.REMINDER -> "+ Nuovo promemoria"
+                PlanningType.ALARM -> "+ Sveglia con data"
+            })
         }
         feedback?.let { Text(it, color = ArihnaGreen, modifier = Modifier.testTag("planning-feedback")) }
         Text("Oggi", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         upcoming.filter { it.date == today }.forEach { item ->
             PlanningRow(item, onEdit = { editing = item; editorType = item.type },
                 onComplete = { scope.launch { repository.setCompleted(item.id, !item.complete); scheduler.reconcile() } },
-                onDelete = { scope.launch { repository.delete(item.id); scheduler.reconcile() } })
+                onDelete = { deleteItem = item })
         }
         Text("Prossimi", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         upcoming.filter { it.date != today }.forEach { item ->
             PlanningRow(item, onEdit = { editing = item; editorType = item.type },
                 onComplete = { scope.launch { repository.setCompleted(item.id, !item.complete); scheduler.reconcile() } },
-                onDelete = { scope.launch { repository.delete(item.id); scheduler.reconcile() } })
+                onDelete = { deleteItem = item })
         }
         if (upcoming.isEmpty()) Text("Nessun impegno da programmare")
         HorizontalDivider()
-        Text("Completati", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        completed.forEach { item ->
+        TextButton(onClick = { showCompleted = !showCompleted }, modifier = Modifier.testTag("agenda-completed-toggle")) {
+            Text((if (tab == PlanningType.TASK) "Completati" else "Archivio") + " (${completed.size}) " + if (showCompleted) "▴" else "▾")
+        }
+        if (showCompleted && tab == PlanningType.TASK && completed.isNotEmpty()) {
+            TextButton(onClick = { clearCompleted = true }, modifier = Modifier.testTag("agenda-clear-completed")) { Text("Elimina tutti i completati") }
+        }
+        if (showCompleted) completed.forEach { item ->
             PlanningRow(item, onEdit = { editing = item; editorType = item.type },
                 onComplete = { scope.launch { repository.setCompleted(item.id, !item.complete); scheduler.reconcile() } },
-                onDelete = { scope.launch { repository.delete(item.id); scheduler.reconcile() } })
+                onDelete = { deleteItem = item })
         }
     }
+
+    if (settings) AlertDialog(
+        onDismissRequest = { settings = false },
+        title = { Text("Elimina attività completate dopo") },
+        text = { Column {
+            TaskRetention.choices.forEach { days ->
+                Row {
+                    RadioButton(selected = retention == days, onClick = { proposedDays = days; settings = false },
+                        modifier = Modifier.testTag("agenda-retention-$days"))
+                    Text(when (days) { 1 -> "1 giorno"; 7 -> "1 settimana"; else -> "1 mese (30 giorni)" },
+                        modifier = Modifier.padding(top = 12.dp))
+                }
+            }
+        } },
+        confirmButton = { TextButton(onClick = { settings = false }) { Text("Chiudi") } },
+    )
+    proposedDays?.let { days -> AlertDialog(
+        onDismissRequest = { proposedDays = null },
+        title = { Text("Conferma durata") },
+        text = { Text("La nuova durata vale anche per le attività già completate. Quelle scadute verranno eliminate.") },
+        confirmButton = { TextButton(onClick = {
+            scope.launch { repository.setRetentionDays(days) }
+            proposedDays = null
+        }, modifier = Modifier.testTag("agenda-retention-confirm")) { Text("Conferma") } },
+        dismissButton = { TextButton(onClick = { proposedDays = null }) { Text("Annulla") } },
+    ) }
+    deleteItem?.let { item -> AlertDialog(
+        onDismissRequest = { deleteItem = null },
+        title = { Text("Eliminare ${item.title}?") },
+        confirmButton = { TextButton(onClick = {
+            scope.launch {
+                if (item.type == PlanningType.TASK && item.complete) repository.deleteCompletedTasks(item.id)
+                else { repository.delete(item.id); scheduler.reconcile() }
+            }
+            deleteItem = null
+        }, modifier = Modifier.testTag("agenda-delete-confirm")) { Text("Elimina") } },
+        dismissButton = { TextButton(onClick = { deleteItem = null }) { Text("Annulla") } },
+    ) }
+    if (clearCompleted) AlertDialog(
+        onDismissRequest = { clearCompleted = false },
+        title = { Text("Eliminare tutte le attività completate?") },
+        text = { Text("Le attività ancora da fare, le sveglie e i promemoria non saranno eliminati.") },
+        confirmButton = { TextButton(onClick = {
+            scope.launch { repository.deleteCompletedTasks() }; clearCompleted = false
+        }, modifier = Modifier.testTag("agenda-clear-confirm")) { Text("Elimina") } },
+        dismissButton = { TextButton(onClick = { clearCompleted = false }) { Text("Annulla") } },
+    )
 
     editorType?.let { type ->
         PlanningEditor(
@@ -181,7 +255,8 @@ private fun PlanningRow(
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(item.title, fontWeight = FontWeight.Bold, color = ArihnaForest)
+                Text(item.title, modifier = Modifier.weight(1f), fontWeight = FontWeight.Bold, color = ArihnaForest,
+                    textDecoration = if (item.type == PlanningType.TASK && item.complete) TextDecoration.LineThrough else null)
                 if (item.type == PlanningType.TASK) Checkbox(checked = item.complete, onCheckedChange = { onComplete() })
             }
             val kind = when (item.type) {
@@ -198,8 +273,9 @@ private fun PlanningRow(
             )
             if (item.note.isNotBlank()) Text(item.note, color = ArihnaForest)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                TextButton(onClick = onEdit) { Text("Modifica") }
-                TextButton(onClick = onDelete) { Text("Elimina") }
+                if (item.type == PlanningType.TASK && item.complete) TextButton(onClick = onComplete) { Text("Ripristina") }
+                else TextButton(onClick = onEdit) { Text("Modifica") }
+                TextButton(onClick = onDelete) { Text(if (item.complete) "Elimina subito" else "Elimina") }
             }
         }
     }
